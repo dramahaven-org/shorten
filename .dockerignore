@@ -1,0 +1,8 @@
+.git
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+data/
+tmp/
