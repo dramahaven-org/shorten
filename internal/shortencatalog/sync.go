@@ -66,8 +66,11 @@ func Sync(ctx context.Context, db *catalog.DB, client *shortenapi.Client, log *s
 			if page.NextPage == 0 {
 				break
 			}
-			if page.NextPage <= pageNo {
+			if page.NextPage < pageNo {
 				return fmt.Errorf("shorten: invalid next page %d after %d in %s", page.NextPage, pageNo, section)
+			}
+			if page.NextPage == pageNo {
+				break
 			}
 			pageNo = page.NextPage
 			if !wait(ctx, requestPace) {

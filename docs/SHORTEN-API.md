@@ -8,8 +8,9 @@
   `/new-releases`, `/exclusive`, `/dubbed`, and `/editors-picks`.
 - The homepage links to public `/category/{slug}` lists. List pages embed a
   `data.series` array and `pagination.next_page`; page sizes observed were five.
-  Discovery follows each list until `next_page` is null, then deduplicates by
-  the title's canonical slug.
+  Discovery follows each list until `next_page` is null or repeats the current
+  page number (Shorten's terminal-page form), then deduplicates by the title's
+  canonical slug.
 - `GET https://shorten.com/series/{slug}` embeds public title and episode
   metadata in its own server-rendered page. The episode rows include `number`,
   `type`, `duration`, `is_premium` and `is_locked`. Teasers are excluded from
