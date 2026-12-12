@@ -2,8 +2,8 @@
 set -euo pipefail
 revision=${1:?pass the commit SHA}
 [[ $revision =~ ^[0-9a-f]{40}$ ]] || { echo 'invalid revision' >&2; exit 2; }
-env_file=/etc/dramahaven/.env
-compose_file=/opt/dramahaven/infra/compose.yaml
+env_file=${DRAMAHAVEN_ENV_FILE:?Set DRAMAHAVEN_ENV_FILE}
+compose_file=${DRAMAHAVEN_COMPOSE_FILE:?Set DRAMAHAVEN_COMPOSE_FILE}
 compose=(docker compose --env-file "$env_file" -f "$compose_file" --profile isolated-shorten)
 tag_var=SHORTEN_IMAGE_TAG
 service_name=shorten

@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: [self-hosted, linux, x64, dramahaven]
+    runs-on: [self-hosted, windows, x64, dramahaven]
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -22,20 +22,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - name: Configure isolated Go module cache
-        run: |
-          echo "HOME=/root" >> "$GITHUB_ENV"
-          echo "GOPATH=$RUNNER_TEMP/go" >> "$GITHUB_ENV"
-          echo "GOMODCACHE=$RUNNER_TEMP/go/pkg/mod" >> "$GITHUB_ENV"
-          echo "GOCACHE=$RUNNER_TEMP/go-build-cache" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/go/pkg/mod" "$RUNNER_TEMP/go-build-cache"
-      - name: Test provider
-        run: go test -count=1 -timeout 10m ./... && go vet ./...
-      - name: Build, deploy, smoke-test, and roll back only Shorten
-        shell: bash
-        run: |
-          set -euo pipefail
-          install -d -m 0700 "$HOME/.cache/dramahaven/locks"
-          exec 9>"$HOME/.cache/dramahaven/locks/deploy.lock"
-          flock -x 9
-          bash ./deploy-provider.sh "$GITHUB_SHA"
+      - name: Test, build, and deploy provider under the shared host lock
+        shell: pwsh
+        run: .\deploy-provider-windows.ps1
