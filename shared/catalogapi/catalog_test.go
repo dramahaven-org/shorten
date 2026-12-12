@@ -3,6 +3,7 @@ package catalogapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"net/url"
@@ -91,6 +92,75 @@ func TestQueries(t *testing.T) {
 	r, e := List(context.Background(), db, "reelshort", fixtureSource, q)
 	if e != nil || r.Dramas[0].PlayableCount != 2 || r.Dramas[0].BookID != "" {
 		t.Fatalf("clamp/alias: %+v %v", r, e)
+	}
+}
+
+func TestFacetCountsUsePublicScopeAndFoldCase(t *testing.T) {
+	db := fixture(t)
+	if _, err := db.Exec(`UPDATE fixture SET edition='DUBBED',available_count=30 WHERE id='001';
+		INSERT INTO fixture (id,title,description,language,language_code,edition,declared_count,indexed_count,available_count,updated_at) VALUES ('005','Duplicate facet','Other','English','en','dubbed',1,1,1,'2026-01-04')`); err != nil {
+		t.Fatal(err)
+	}
+	q, err := Parse(url.Values{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := List(context.Background(), db, "dramabox", fixtureSource, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Facets.Languages) != 1 || r.Facets.Languages[0] != "en" || len(r.Facets.LanguageCounts) != 1 || r.Facets.LanguageCounts[0] != (FacetCount{Name: "en", Count: 3}) {
+		t.Fatalf("language facets should count only complete public titles: %+v", r.Facets)
+	}
+	if len(r.Facets.EditionCounts) != 2 {
+		t.Fatalf("edition counts should fold case and omit incomplete titles: %+v", r.Facets.EditionCounts)
+	}
+	got := map[string]int{}
+	for _, item := range r.Facets.EditionCounts {
+		got[strings.ToLower(item.Name)] = item.Count
+	}
+	if got["dubbed"] != 2 || got["original"] != 1 {
+		t.Fatalf("edition counts: %+v", r.Facets.EditionCounts)
+	}
+	all, _ := Parse(url.Values{"scope": {"all"}})
+	allResult, err := List(context.Background(), db, "dramabox", fixtureSource, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allCounts := map[string]int{}
+	for _, item := range allResult.Facets.EditionCounts {
+		allCounts[strings.ToLower(item.Name)] = item.Count
+	}
+	if allCounts["original"] != 3 || allCounts["dubbed"] != 2 {
+		t.Fatalf("diagnostic scope counts: %+v", allResult.Facets.EditionCounts)
+	}
+}
+
+func TestEmptyFacetCountsAreEmitted(t *testing.T) {
+	db := fixture(t)
+	if _, err := db.Exec(`DELETE FROM fixture`); err != nil {
+		t.Fatal(err)
+	}
+	q, err := Parse(url.Values{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := List(context.Background(), db, "dramabox", fixtureSource, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(r.Facets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]json.RawMessage
+	if err = json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"languageCounts", "editionCounts"} {
+		if string(got[key]) != "[]" {
+			t.Fatalf("%s should be an explicit empty array, got %s", key, got[key])
+		}
 	}
 }
 

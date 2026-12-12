@@ -146,13 +146,21 @@ type LanguageMetadata struct {
 	ResolvedSeriesID  string   `json:"resolvedSeriesId,omitempty"`
 }
 type Facets struct {
-	Languages         []string   `json:"languages"`
-	Editions          []string   `json:"editions"`
-	Tags              []TagFacet `json:"tags"`
-	OriginalLanguages []string   `json:"originalLanguages"`
-	AudioLanguages    []string   `json:"audioLanguages"`
-	DubLanguages      []string   `json:"dubLanguages"`
-	SubtitleLanguages []string   `json:"subtitleLanguages"`
+	Languages         []string     `json:"languages"`
+	Editions          []string     `json:"editions"`
+	LanguageCounts    []FacetCount `json:"languageCounts"`
+	EditionCounts     []FacetCount `json:"editionCounts"`
+	Tags              []TagFacet   `json:"tags"`
+	OriginalLanguages []string     `json:"originalLanguages"`
+	AudioLanguages    []string     `json:"audioLanguages"`
+	DubLanguages      []string     `json:"dubLanguages"`
+	SubtitleLanguages []string     `json:"subtitleLanguages"`
+}
+
+// FacetCount is one case-insensitive facet value and the number of visible titles carrying it.
+type FacetCount struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
 }
 
 // TagFacet is one canonical tag and how many indexed titles carry it. Counts
@@ -233,6 +241,7 @@ type facetEntry struct {
 func copyFacets(f Facets) Facets {
 	return Facets{
 		Languages: append([]string{}, f.Languages...), Editions: append([]string{}, f.Editions...),
+		LanguageCounts: append([]FacetCount{}, f.LanguageCounts...), EditionCounts: append([]FacetCount{}, f.EditionCounts...),
 		Tags: append([]TagFacet{}, f.Tags...), OriginalLanguages: append([]string{}, f.OriginalLanguages...),
 		AudioLanguages: append([]string{}, f.AudioLanguages...), DubLanguages: append([]string{}, f.DubLanguages...),
 		SubtitleLanguages: append([]string{}, f.SubtitleLanguages...),
@@ -369,6 +378,8 @@ func resultCopy(r Result) Result {
 	out := r
 	out.Facets.Languages = append([]string{}, r.Facets.Languages...)
 	out.Facets.Editions = append([]string{}, r.Facets.Editions...)
+	out.Facets.LanguageCounts = append([]FacetCount{}, r.Facets.LanguageCounts...)
+	out.Facets.EditionCounts = append([]FacetCount{}, r.Facets.EditionCounts...)
 	out.Facets.Tags = append([]TagFacet{}, r.Facets.Tags...)
 	out.Facets.OriginalLanguages = append([]string{}, r.Facets.OriginalLanguages...)
 	out.Facets.AudioLanguages = append([]string{}, r.Facets.AudioLanguages...)
@@ -496,7 +507,7 @@ func refreshServing(key string, db *sql.DB, provider, source string, q Query, lo
 }
 
 func listSourceDB(ctx context.Context, db *sql.DB, provider, source string, q Query, locales LocaleIndex, bindings ...any) (Result, error) {
-	r := Result{Version: 1, Provider: provider, Scope: "ingested", CoverageBasis: "stored-source-availability", Page: q.Page, Limit: q.Limit, Sort: q.Sort, Dramas: []Entry{}, Facets: Facets{Languages: []string{}, Editions: []string{}, Tags: []TagFacet{}, OriginalLanguages: []string{}, AudioLanguages: []string{}, DubLanguages: []string{}, SubtitleLanguages: []string{}}}
+	r := Result{Version: 1, Provider: provider, Scope: "ingested", CoverageBasis: "stored-source-availability", Page: q.Page, Limit: q.Limit, Sort: q.Sort, Dramas: []Entry{}, Facets: Facets{Languages: []string{}, Editions: []string{}, LanguageCounts: []FacetCount{}, EditionCounts: []FacetCount{}, Tags: []TagFacet{}, OriginalLanguages: []string{}, AudioLanguages: []string{}, DubLanguages: []string{}, SubtitleLanguages: []string{}}}
 	if q.Page < 1 || q.Limit < 1 {
 		return r, fmt.Errorf("invalid pagination")
 	}
@@ -604,9 +615,10 @@ func listSourceDB(ctx context.Context, db *sql.DB, provider, source string, q Qu
 		// Facets follow the same visibility scope as the list: public clients
 		// should not be offered filters whose only matching titles are incomplete.
 		for _, f := range []struct {
-			expr string
-			out  *[]string
-		}{{"COALESCE(NULLIF(LOWER(SUBSTR(language_code,1," + dial.instr(`language_code||'-'`, `'-'`) + "-1)),''),language)", &r.Facets.Languages}, {"edition", &r.Facets.Editions}} {
+			expr   string
+			values *[]string
+			counts *[]FacetCount
+		}{{"COALESCE(NULLIF(LOWER(SUBSTR(language_code,1," + dial.instr(`language_code||'-'`, `'-'`) + "-1)),''),language)", &r.Facets.Languages, &r.Facets.LanguageCounts}, {"edition", &r.Facets.Editions, &r.Facets.EditionCounts}} {
 			filter := ` WHERE ` + f.expr + `<>''`
 			if q.CompleteOnly {
 				filter = ` WHERE chapter_count>0 AND available+entitlement>=chapter_count AND ` + f.expr + `<>''`
@@ -621,10 +633,30 @@ func listSourceDB(ctx context.Context, db *sql.DB, provider, source string, q Qu
 					rows.Close()
 					return r, e
 				}
-				*f.out = append(*f.out, v)
+				*f.values = append(*f.values, v)
 			}
 			e = rows.Err()
 			rows.Close()
+			if e != nil {
+				return r, e
+			}
+			countQuery := cte + `SELECT MIN(` + f.expr + `),COUNT(*) FROM catalog` + filter + ` GROUP BY LOWER(` + f.expr + `) ORDER BY 1`
+			countRows, e := tx.QueryContext(ctx, countQuery, bindings...)
+			if e != nil {
+				return r, e
+			}
+			for countRows.Next() {
+				var item FacetCount
+				if e = countRows.Scan(&item.Name, &item.Count); e != nil {
+					countRows.Close()
+					return r, e
+				}
+				if item.Count > 0 {
+					*f.counts = append(*f.counts, item)
+				}
+			}
+			e = countRows.Err()
+			countRows.Close()
 			if e != nil {
 				return r, e
 			}
